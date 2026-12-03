@@ -5,6 +5,19 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
 
+  /* ---------- smooth scrolling (Lenis; native momentum is kept on touch) ---------- */
+  let lenis = null;
+  if (window.Lenis && !reduced) {
+    lenis = new window.Lenis({
+      lerp: 0.075,          // lower = longer, softer glide
+      wheelMultiplier: 0.9,
+      smoothWheel: true,
+      autoRaf: true,
+      anchors: { offset: -80, duration: 1.4 }
+    });
+    window.halimLenis = lenis;
+  }
+
   /* ---------- page load ---------- */
   const ready = () => requestAnimationFrame(() => document.body.classList.add('is-loaded'));
   const heroImg = $('.hero__media img');
@@ -43,6 +56,7 @@
       openBtn.setAttribute('aria-expanded', 'true');
       document.body.classList.add('menu-open');
       document.body.style.overflow = 'hidden';
+      if (lenis) lenis.stop();
       $('[data-menu-close]', drawer).focus();
     };
     const close = () => {
@@ -50,6 +64,7 @@
       openBtn.setAttribute('aria-expanded', 'false');
       document.body.classList.remove('menu-open');
       document.body.style.overflow = '';
+      if (lenis) lenis.start();
       setTimeout(() => { drawer.hidden = true; }, 550);
       openBtn.focus();
     };
@@ -111,6 +126,7 @@
   /* ---------- scroll-linked: hero parallax + image parallax ---------- */
   const heroCopy = $('.hero__copy');
   const para = $$('[data-parallax]').map(el => ({ el, img: $('img', el), k: parseFloat(el.dataset.parallax) || 0.1 }));
+  const cards = $$('.collection .grid > .card');
   let ticking = false;
   const onScroll = () => {
     onHeader();
@@ -119,12 +135,18 @@
     requestAnimationFrame(() => {
       const vh = innerHeight;
       if (heroImg && scrollY < vh * 1.2) {
-        heroImg.style.translate = `0 calc(-6% + ${scrollY * 0.16}px)`;
+        heroImg.style.translate = `0 calc(-6% + ${scrollY * 0.3}px)`;
         if (heroCopy && innerWidth > 760) {
-          heroCopy.style.translate = `0 ${scrollY * 0.18}px`;
+          heroCopy.style.translate = `0 ${scrollY * 0.35}px`;
           heroCopy.style.opacity = String(Math.max(0, 1 - scrollY / (vh * 0.75)));
         }
       }
+      if (innerWidth > 1080) cards.forEach((c, i) => {
+        const r = c.getBoundingClientRect();
+        if (r.bottom < -200 || r.top > vh + 200) return;
+        const p = (r.top + r.height / 2 - vh / 2) / vh;
+        c.style.translate = `0 ${p * (i % 2 ? 70 : 30)}px`;
+      });
       para.forEach(({ el, img, k }) => {
         const r = el.getBoundingClientRect();
         if (r.bottom < 0 || r.top > vh) return;
