@@ -159,6 +159,30 @@
   addEventListener('scroll', onScroll, { passive: true });
   onScroll();
 
+  /* ---------- logo marquee: constant drift, boosted by scroll speed ---------- */
+  $$('[data-marquee]').forEach(track => {
+    const base = parseFloat(track.dataset.speed) || 50;
+    const dir = track.dataset.direction === 'right' ? 1 : -1;
+    const group = track.firstElementChild;
+    let x = 0, boost = 0, last = performance.now(), prevY = scrollY, visible = true;
+    new IntersectionObserver(([en]) => { visible = en.isIntersecting; }).observe(track);
+    if (reduced) return;
+    const tick = now => {
+      const dt = Math.min(64, now - last) / 1000; last = now;
+      const dy = scrollY - prevY; prevY = scrollY;
+      boost += (Math.min(1200, Math.abs(dy) / Math.max(dt, .001)) * .35 - boost) * .08;
+      if (visible) {
+        const w = group.offsetWidth;
+        const sign = dy < 0 ? -1 : 1;
+        x += dir * (base + boost) * dt * (dy === 0 ? 1 : sign);
+        if (x <= -w) x += w; else if (x > 0) x -= w;
+        track.style.transform = `translate3d(${x}px,0,0)`;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+
   /* ---------- magnetic primary buttons ---------- */
   if (fine && !reduced) {
     $$('[data-magnetic]').forEach(btn => {
