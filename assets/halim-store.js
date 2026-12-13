@@ -10,6 +10,24 @@
   const money = cents => cents == null ? '—' : new Intl.NumberFormat('en-CA', { style: 'currency', currency: CUR }).format(cents / 100);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  /* ---------- network: every request has a timeout and one retry for reads ---------- */
+  const request = async (url, opts = {}, { timeout = 8000, retries = 0 } = {}) => {
+    for (let attempt = 0; ; attempt++) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), timeout);
+      try {
+        const r = await fetch(url, { ...opts, signal: ctrl.signal });
+        clearTimeout(t);
+        if (r.status === 429 && attempt < 2) { await new Promise(res => setTimeout(res, 800 * (attempt + 1))); continue; } // rate limited: back off
+        return r;
+      } catch (err) {
+        clearTimeout(t);
+        if (attempt < retries) continue;
+        throw new Error(err.name === 'AbortError' ? 'The connection timed out. Please try again.' : 'We could not reach the store. Check your connection and try again.');
+      }
+    }
+  };
+
   /* ---------- toast ---------- */
   const toastEl = $('[data-toast]');
   let toastT;
@@ -74,9 +92,9 @@
     }
   };
   const shopifyCart = {
-    async get() { return (await fetch(`${body.dataset.cartUrl}.js`, { headers: { Accept: 'application/json' } })).json(); },
+    async get() { return (await request(`${body.dataset.cartUrl}.js`, { headers: { Accept: 'application/json' } }, { retries: 1 })).json(); },
     async add(v) {
-      const r = await fetch(`${body.dataset.cartAddUrl}.js`, {
+      const r = await request(`${body.dataset.cartAddUrl}.js`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ items: [{ id: v.id, quantity: v.quantity }] })
       });
@@ -84,10 +102,11 @@
       return this.get();
     },
     async change(key, quantity) {
-      const r = await fetch(`${body.dataset.cartChangeUrl}.js`, {
+      const r = await request(`${body.dataset.cartChangeUrl}.js`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ id: key, quantity })
       });
+      if (!r.ok) throw new Error('That change could not be saved. Please try again.');
       return r.json();
     }
   };
@@ -111,7 +130,7 @@
       const title = i.product_title || i.title;
       const variant = i.variant_title && i.variant_title !== 'Default Title' ? i.variant_title : '';
       const img = i.image ? (PREVIEW ? i.image : i.image + (i.image.includes('?') ? '&' : '?') + 'width=200') : '';
-      const price = PREVIEW ? (i.price == null ? 'Price to be confirmed' : money(i.price * i.quantity)) : money(i.final_line_price);
+      const price = PREVIEW ? (i.price == null ? 'Price TBC' : money(i.price * i.quantity)) : money(i.final_line_price);
       return `<div class="cline" data-key="${esc(i.key)}">
         ${img ? `<img src="${esc(img)}" alt="" width="84" height="105" loading="lazy">` : '<span></span>'}
         <div>
@@ -130,13 +149,15 @@
     const sub = $('[data-cart-subtotal]');
     if (sub) sub.textContent = c.total_price == null ? 'At checkout' : money(c.total_price);
   };
-  const refresh = async () => { try { renderCart(await cart.get()); } catch {} };
+  const refresh = async () => { try { renderCart(await cart.get()); } catch (err) { if (!PREVIEW) console.warn('[HALIM] cart refresh failed:', err.message); } };
   itemsEl?.addEventListener('click', async e => {
     const line = e.target.closest('.cline'); if (!line) return;
     const key = line.dataset.key;
     const cur = parseInt($('.qty span', line)?.textContent || '1', 10);
-    if (e.target.closest('[data-qty]')) renderCart(await cart.change(key, Math.max(0, cur + parseInt(e.target.closest('[data-qty]').dataset.qty, 10))));
-    if (e.target.closest('[data-remove]')) renderCart(await cart.change(key, 0));
+    try {
+      if (e.target.closest('[data-qty]')) renderCart(await cart.change(key, Math.max(0, cur + parseInt(e.target.closest('[data-qty]').dataset.qty, 10))));
+      if (e.target.closest('[data-remove]')) renderCart(await cart.change(key, 0));
+    } catch (err) { toast(err.message); }
   });
   $$('[data-open-cart]').forEach(a => a.addEventListener('click', async e => { e.preventDefault(); await refresh(); openLayer(drawer); }));
   $('[data-checkout-form]')?.addEventListener('submit', e => {
@@ -165,10 +186,11 @@
 
   const drawQV = () => {
     const p = current;
-    qvOpts.innerHTML = p.options.filter(o => !(o.values.length === 1 && o.values[0] === 'Default Title')).map(o => `
-      <fieldset class="qv__opt">
-        <legend>${esc(o.name)} <span>${sel[o.name] ? esc(sel[o.name]) : ''}</span></legend>
-        <div class="qv__row" role="radiogroup" aria-label="${esc(o.name)}">
+    qvOpts.innerHTML = p.options.filter(o => !(o.values.length === 1 && o.values[0] === 'Default Title')).map(o => {
+      if (o.values.length === 1) return `<p class="qv__single"><b>${esc(o.name)}</b>${esc(o.values[0])}</p>`;
+      return `<fieldset class="qv__opt">
+        <legend>${esc(o.name)}<span>${sel[o.name] ? esc(sel[o.name]) : ''}</span></legend>
+        <div class="qv__row" role="radiogroup" aria-label="${esc(o.name)}" data-row="${esc(o.name)}">
           ${o.values.map(v => {
             const on = sel[o.name] === v, ok = availableFor(o.name, v);
             if (isColour(o.name)) {
@@ -179,11 +201,12 @@
             return `<button type="button" class="chip" role="radio" aria-checked="${on}" data-opt="${esc(o.name)}" data-val="${esc(v)}" ${ok ? '' : 'disabled'}>${esc(v)}</button>`;
           }).join('')}
         </div>
-      </fieldset>`).join('');
+      </fieldset>`;
+    }).join('');
     const v = match();
     const needSize = p.options.find(o => !sel[o.name]);
-    qvAdd.disabled = !v || !v.available;
-    qvAdd.textContent = !v ? (needSize ? `Choose ${needSize.name.toLowerCase()}` : 'Unavailable') : v.available ? 'Add to bag' : 'Sold out';
+    qvAdd.disabled = !!v && !v.available;
+    qvAdd.textContent = !v ? (needSize ? `Select a ${needSize.name.toLowerCase()}` : 'Unavailable') : v.available ? 'Add to bag' : 'Sold out';
     const img = (v && v.image) || (sel.Colour || sel.Color ? variants(p).find(x => x.options.includes(sel.Colour || sel.Color))?.image : null) || p.image;
     if (img && qvImg.getAttribute('src') !== img) { qvImg.style.opacity = '0'; qvImg.onload = () => { qvImg.style.opacity = ''; }; qvImg.src = img; }
     qvImg.alt = `${p.title}${sel.Colour || sel.Color ? ', ' + (sel.Colour || sel.Color) : ''}`;
@@ -207,7 +230,17 @@
     drawQV(); openLayer(qv, '[data-qv-options] button:not([disabled])');
   };
   qvAdd?.addEventListener('click', async () => {
-    const v = match(); if (!v) return;
+    const v = match();
+    if (!v) {
+      const missing = current.options.find(o => !sel[o.name]);
+      if (missing) {
+        qvMsg.textContent = `Please choose a ${missing.name.toLowerCase()}.`;
+        const row = $(`[data-row="${CSS.escape(missing.name)}"]`, qvOpts);
+        row?.classList.remove('is-shake'); void row?.offsetWidth; row?.classList.add('is-shake');
+        $('button:not([disabled])', row)?.focus();
+      }
+      return;
+    }
     qvAdd.disabled = true; qvAdd.textContent = 'Adding…';
     try {
       const c = await cart.add(PREVIEW
@@ -258,10 +291,10 @@
         showResults(hits);
       } else {
         try {
-          const r = await fetch(`${body.dataset.searchUrl}.json?q=${encodeURIComponent(q)}&resources[type]=product&resources[limit]=6`);
+          const r = await request(`${body.dataset.searchUrl}.json?q=${encodeURIComponent(q)}&resources[type]=product&resources[limit]=6`);
           const j = await r.json();
           showResults((j.resources?.results?.products || []).map(p => ({ title: p.title, url: p.url, image: p.image, price: p.price ? money(Math.round(parseFloat(p.price) * 100)) : '' })));
-        } catch { sResults.innerHTML = ''; }
+        } catch (err) { sResults.innerHTML = `<li><p>${esc(err.message)}</p></li>`; }
       }
     }, 160);
   });

@@ -75,58 +75,9 @@
     addEventListener('keydown', e => { if (e.key === 'Escape' && !drawer.hidden) close(); });
   }
 
-  /* ---------- split headings into words ---------- */
-  $$('[data-split]').forEach(el => {
-    let w = 0;
-    const walk = node => {
-      [...node.childNodes].forEach(n => {
-        if (n.nodeType === 3) {
-          const frag = document.createDocumentFragment();
-          n.textContent.split(/(\s+)/).forEach(part => {
-            if (!part) return;
-            if (/^\s+$/.test(part)) { frag.append(' '); return; }
-            const outer = document.createElement('span'); outer.className = 'split-word';
-            const inner = document.createElement('span'); inner.textContent = part;
-            inner.style.setProperty('--w', w++);
-            outer.append(inner); frag.append(outer);
-          });
-          n.replaceWith(frag);
-        } else if (n.nodeType === 1 && n.tagName !== 'BR') walk(n);
-      });
-    };
-    el.setAttribute('aria-label', el.textContent.replace(/\s+/g, ' ').trim());
-    walk(el);
-    $$('.split-word', el).forEach(s => s.setAttribute('aria-hidden', 'true'));
-  });
-
-  /* ---------- reveal on scroll ---------- */
-  const targets = $$('[data-reveal], [data-reveal-img], [data-split], .arabic, .values__list > div, .help__item');
-  // stagger siblings that share a parent
-  [['.grid', '[data-reveal-img]'], ['.help__grid', '.help__item'], ['.values__list', ':scope > div'], ['.colours__list', 'li']].forEach(([p, c]) => {
-    $$(p).forEach(parent => $$(c, parent).forEach((el, i) => el.style.setProperty('--d', `${i * 0.09}s`)));
-  });
-  if (reduced || !('IntersectionObserver' in window)) targets.forEach(t => t.classList.add('is-in'));
-  else {
-    // clipped elements report no intersection, so watch their parent instead
-    const map = new Map();
-    const io = new IntersectionObserver(entries => entries.forEach(en => {
-      if (!en.isIntersecting) return;
-      (map.get(en.target) || []).forEach(t => t.classList.add('is-in'));
-      io.unobserve(en.target);
-    }), { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
-    targets.forEach(t => {
-      const clipped = t.matches('[data-reveal-img], .arabic');
-      const node = clipped ? t.parentElement : t;
-      if (!map.has(node)) map.set(node, []);
-      map.get(node).push(t);
-      io.observe(node);
-    });
-  }
-
   /* ---------- scroll-linked: hero parallax + image parallax ---------- */
   const heroCopy = $('.hero__copy');
   const para = $$('[data-parallax]').map(el => ({ el, img: $('img', el), k: parseFloat(el.dataset.parallax) || 0.1 }));
-  const cards = $$('.collection .grid > .card');
   let ticking = false;
   const onScroll = () => {
     onHeader();
@@ -141,12 +92,6 @@
           heroCopy.style.opacity = String(Math.max(0, 1 - scrollY / (vh * 0.75)));
         }
       }
-      if (innerWidth > 1080) cards.forEach((c, i) => {
-        const r = c.getBoundingClientRect();
-        if (r.bottom < -200 || r.top > vh + 200) return;
-        const p = (r.top + r.height / 2 - vh / 2) / vh;
-        c.style.translate = `0 ${p * (i % 2 ? 70 : 30)}px`;
-      });
       para.forEach(({ el, img, k }) => {
         const r = el.getBoundingClientRect();
         if (r.bottom < 0 || r.top > vh) return;
