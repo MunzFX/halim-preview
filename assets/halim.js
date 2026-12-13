@@ -215,7 +215,7 @@
     const set = (sw, commit) => {
       if (commit) sws.forEach(s => s.setAttribute('aria-checked', String(s === sw)));
       swapImg(img, sw.dataset.img, sw.dataset.srcset, sw.dataset.alt);
-      const link = sw.dataset.url && $('.card__media', card);
+      const link = sw.dataset.url && $('.card__link', card);
       if (commit && link) { link.href = sw.dataset.url; $$('.card__title a', card).forEach(a => a.href = sw.dataset.url); }
     };
     sws.forEach(sw => {
